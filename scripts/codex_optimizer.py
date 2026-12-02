@@ -88,7 +88,7 @@ PROTECTED_FILENAMES = {
     ".env", "auth.json", "credentials.json", "secrets.json",
 }
 ORGANIZE_ROOT_KEEP_NAMES = {
-    "projects", "storage", "inbox", "_temp", "个性化", ".server", "_tools",
+    "projects", "storage", "_temp", "个性化", ".server", "_tools",
     ".optimize", "agents.md", ".gitignore",
 }
 ORGANIZE_ROOT_RESERVED_NAMES = {
@@ -316,6 +316,66 @@ def load_json(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         raise OptimizerError(f"Expected a JSON object in {path}")
     return data
+
+
+def workspace_root_allowlist(
+    root: Path,
+) -> tuple[set[str], set[str], list[str]]:
+    """Return configured root names that should not be reported as strays."""
+    rules_path = root / ".optimize" / "codex-rules.json"
+    if not rules_path.is_file():
+        return set(), set(), []
+    try:
+        rules = load_json(rules_path)
+    except OptimizerError as exc:
+        return set(), set(), [f"storageLayout ignored: {exc}"]
+
+    layout = rules.get("storageLayout")
+    if layout is None:
+        return set(), set(), []
+    if not isinstance(layout, dict):
+        return set(), set(), [
+            "storageLayout ignored: expected a JSON object"
+        ]
+
+    warnings: list[str] = []
+
+    def collect(field: str) -> set[str]:
+        raw_names = layout.get(field, [])
+        if raw_names is None:
+            return set()
+        if not isinstance(raw_names, list):
+            warnings.append(
+                f"storageLayout.{field} ignored: expected a list"
+            )
+            return set()
+        names: set[str] = set()
+        for raw_name in raw_names:
+            if not isinstance(raw_name, str):
+                warnings.append(
+                    f"storageLayout.{field} ignored non-string entry"
+                )
+                continue
+            name = raw_name.strip()
+            if (
+                not name
+                or name in {".", ".."}
+                or "/" in name
+                or "\\" in name
+            ):
+                warnings.append(
+                    f"storageLayout.{field} ignored invalid root name: "
+                    f"{raw_name!r}"
+                )
+                continue
+            names.add(name.lower())
+        return names
+
+    return (
+        collect("rootReserved"),
+        collect("rootFiles"),
+        warnings,
+    )
 
 
 def write_json(path: Path, value: dict[str, Any], exclusive: bool = False) -> None:
@@ -1038,6 +1098,10 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
     if limit < 1:
         raise OptimizerError("--limit must be at least 1")
 
+    layout_dirs, layout_files, layout_warnings = (
+        workspace_root_allowlist(root)
+    )
+    layout_reserved = layout_dirs | layout_files
     now = time.time()
     root_strays: list[dict[str, Any]] = []
     reserved: list[dict[str, Any]] = []
@@ -1048,6 +1112,8 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
     ):
         lowered = child.name.lower()
         if lowered in ORGANIZE_ROOT_RESERVED_NAMES:
+            reserved.append(_organize_entry(child, root, now))
+        elif lowered in layout_reserved:
             reserved.append(_organize_entry(child, root, now))
         elif lowered in ORGANIZE_ROOT_RUNTIME_NAMES:
             runtime_hints.append(_organize_entry(child, root, now))
@@ -1108,7 +1174,7 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
         for task in sorted(dated_tasks)[:limit]
     ]
 
-    warnings: list[str] = []
+    warnings: list[str] = list(layout_warnings)
     if len(project_dirs) > limit:
         warnings.append(f"project list limited to {limit} of {len(project_dirs)}")
     if len(dated_tasks) > limit:
@@ -1136,6 +1202,11 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
             "keepOrReport": [
                 item["path"] for item in reserved + runtime_hints
             ],
+        },
+        "storageLayout": {
+            "rootReserved": sorted(layout_dirs),
+            "rootFiles": sorted(layout_files),
+            "warnings": layout_warnings,
         },
         "summary": {
             "rootStrays": len(root_strays),
@@ -2171,9 +2242,9 @@ def agents_block(root: Path) -> str:
         "",
         f"- Default governance root: `{canonical(root)}`.",
         "- Treat `projects/<name>` as the primary edit location for long-lived work;",
-        "  use `YYYY-MM-DD/<task>` for ordinary projectless sessions.",
-        "- Keep project working files under the project's `work/` and deliverables",
-        "  under `outputs/`.",
+        "  use `_temp/work/Daily/YYYY-MM-DD/<task>/` for ordinary projectless sessions.",
+        "- Keep project working files under `projects/<name>/work/` and deliverables",
+        "  under `projects/<name>/outputs/`; do not create root `work/` or `outputs/`.",
         "- Use `quick-project` for explicit local or Git projects. Keep the full",
         "  transaction for cleanup and strong checks for destructive changes;",
         "  use size and mtime for ordinary copies.",
@@ -2240,7 +2311,8 @@ def preview_shared_agents(root: Path) -> str:
         "",
         f"- Shared governance root: `{canonical(root)}`.",
         "- Shared projects are the primary edit location under `projects/<name>/`;",
-        "  keep work in `work/` and deliverables in `outputs/`.",
+        "  keep work in `projects/<name>/work/` and deliverables in",
+        "  `projects/<name>/outputs/`.",
         "- Claim a lease only when an active lease exists, work is concurrent, or",
         "  a handoff occurs; ordinary single-Agent edits need no claim.",
         "- Read `.optimize/COLLABORATION.md`; each Agent keeps its own checkout,",
@@ -2290,8 +2362,9 @@ def collaboration_protocol(root: Path) -> str:
         "# Codex + Hanako Collaboration Protocol",
         "",
         f"- Shared governance root: `{canonical(root)}`.",
-        "- Shared projects: `projects/<name>/`; work under `work/`, deliverables",
-        "  under `outputs/`, provenance and migration state in `source.md`.",
+        "- Shared projects: `projects/<name>/`; project work under",
+        "  `projects/<name>/work/`, deliverables under `projects/<name>/outputs/`,",
+        "  provenance and migration state in `source.md`.",
         "- Check the lease directory when concurrency is plausible. Claim only",
         "  when another lease is active, work will overlap, or a handoff occurs.",
         "- A lease is a coordination signal, not proof of ownership. Stop when an",

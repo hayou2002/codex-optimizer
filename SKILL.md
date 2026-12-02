@@ -1,13 +1,14 @@
 ---
 name: codex-optimizer
-description: "优化大师（codex-optimizer）：治理 Codex 的默认工作根、日期任务目录、已添加项目、Codex 主目录、规则、技能、自动化和生成记忆。当用户说“优化大师”“初始化工作区”“优化工作区”“整理工作区”“扫描清理”“整理记忆”“建立项目”“把任务升级成项目”，或要清理可再生缓存、迁移旧日期任务、修复路径引用、压缩经验和处理过期状态时使用。"
+description: "优化大师（codex-optimizer）：治理 Codex 的默认工作根、日期任务目录、已添加项目、Codex 主目录、规则、技能、自动化和生成记忆。当用户说“优化大师”“初始化工作区”“优化工作区”“整理工作区”“扫描清理”“整理记忆”“建立项目”“把任务升级成项目”，或要清理可再生缓存、迁移旧日期任务、修复路径引用、压缩经验和处理过期状态时使用。不用于单个项目代码开发、普通文档整理、与工作区治理无关的文件清理。"
 metadata:
   short-description: 治理 Codex 工作区、项目、缓存、规则与记忆
+  version: "0.5.1"
 ---
 
 # Codex 优化大师
 
-把 Codex 的清理与整理做成可回滚的文件事务：默认根承接普通会话，`projects/` 承接长期工作，日期目录保留历史，Codex 主目录中的认证和运行状态受到严格保护。
+把 Codex 的清理与整理做成可回滚的文件事务：`_temp/work/Daily/` 承接无项目会话，`projects/` 承接长期工作，根级日期目录只作为收件口，Codex 主目录中的认证和运行状态受到严格保护。
 
 ## 动作菜单
 
@@ -68,7 +69,7 @@ python scripts/codex_optimizer.py archive-batch --root "<root>" --source-dir "<b
 
 | 板块 | 范围 | 默认处理 |
 |---|---|---|
-| 默认根 | `<root>`、日期目录、`projects/`、`storage/`、`inbox/`、`_temp/` | 文件治理、项目升级、回收和引用修复 |
+| 默认根 | `<root>`、日期收件目录、`projects/`、`storage/`、`_temp/` | 文件治理、项目升级、回收和引用修复 |
 | 已添加项目 | Codex 原生项目列表返回的工作根 | 与默认根共享规则；不得自行假设项目列表 |
 | Codex 主目录 | `$CODEX_HOME`；默认 `~/.codex` | 审计元数据；只回收有重建证据的缓存，保护认证、会话、数据库、插件和技能正文 |
 | 知识与规则 | `AGENTS.md`、`memories/`、skills、自动化 | 原生控制面优先；低风险严格项可自动，其他先审阅 |
@@ -105,10 +106,12 @@ python scripts/codex_optimizer.py archive-batch --root "<root>" --source-dir "<b
 
 ```text
 projects/
+_temp/work/Daily/
 storage/docs/
 storage/backups/
 storage/tools/
-inbox/
+storage/archive/
+_temp/inbox/
 _temp/screenshots/
 _temp/data/
 _temp/scratch/
@@ -162,10 +165,13 @@ _temp/plans/
 python scripts/codex_optimizer.py organize-scan --root "<root>"
 ```
 
-命令一次返回：
+命令先读取 `.optimize/codex-rules.json` 的 `storageLayout.rootReserved` 和
+`storageLayout.rootFiles`。已登记的 `projects/`、`storage/`、`_temp/`、`toast/`
+等根项进入“保留或只报告”，只有未登记根项才算散件；配置损坏时保留只读结果
+并给出 warning。命令一次返回：
 
-- 白名单外的根级散件，以及保留名、运行时线索和明确误生成文件；
-- `projects`、`inbox` 和日期目录中的路径、入口文件状态；
+- 未登记的根级散件，以及保留名、运行时线索和明确误生成文件；
+- `projects` 和日期收件目录中的路径、入口文件状态；
 - 项目内的浏览器 profile、缓存、运行数据库和超大项提示；
 - 候选项的三档分类，以及无需写入时的完成状态。
 
@@ -183,6 +189,16 @@ python scripts/codex_optimizer.py organize-scan --root "<root>"
 6. 同名目标已存在且内容不同则不覆盖：进入项目的 `work/conflicts/<source-slug>/`，来源目录保留。
 7. 项目成为唯一主编辑位。后续同项目工作直接进 `projects`，日期目录成为历史快照，不回写。
 8. 已完整迁移的 `YYYY-MM-DD/<任务>` 目录，只有同时满足“无未迁移/唯一内容、无关键引用依赖、回收副本可恢复”才能整目录移入回收区。迁移后同轮即可软删，14 天恢复窗口仍保留。
+
+无项目会话优先写 `_temp/work/Daily/YYYY-MM-DD/<task>/`；短期 Git 分支放
+`_temp/repos/<name>/`；结束超过 14 天的实验进入
+`storage/archive/work-YYYY-MM/<name>/`。
+
+根级 `YYYY-MM-DD/` 是宿主收件口，不是正式存储。Codex 若自动生成，当天结束前
+必须转入 `projects/<name>/` 或 `_temp/work/Daily/YYYY-MM-DD/<task>/`，原目录按恢复
+事务软删；我们自己不主动新建根级日期目录。项目交付物只写
+`projects/<name>/outputs/`，跨项目或退役内容进 `storage/archive/`，不再建立
+根级 `outputs/`。
 
 持续维护的现有项目需要入口时，优先补 `README.md` 和 `source.md`；只为
 该项目的实际内容和维护状态写摘要，不逐个改造全部历史项目，也不复制开发

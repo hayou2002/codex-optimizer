@@ -8,9 +8,9 @@
 
 ## 它解决什么
 
-- 普通会话继续使用 Codex 生成的 `YYYY-MM-DD/<任务>` 目录。
+- 普通会话写 `_temp/work/Daily/YYYY-MM-DD/<task>/`；Codex 自动生成的根级日期目录只作收件口。
 - 明确或持续的项目进入 `projects/<name>`，成为唯一主编辑位。
-- 只有实际在用和可交付的文件进入项目，日期目录保留历史来源。
+- 只有实际在用和可交付的文件进入项目；旧日期收件目录归位后软删。
 - Codex 主目录中可证明可再生的缓存可回收；认证、会话、数据库、插件和技能正文受到保护。
 - 清理和迁移先生成完整计划，再执行可回滚事务，并写检查点。
 
@@ -80,6 +80,10 @@ python $cli organize-scan --root $root
 价值的项目补，不为全部历史项目批量生成。浏览器 profile、登录数据和运行数据库
 需分组进入可回滚的高风险恢复区。
 
+扫描会读取 `.optimize/codex-rules.json` 的 `storageLayout.rootReserved` 和
+`rootFiles`。`projects/`、`storage/`、`_temp/`、`toast/` 等已登记根项进入
+“保留或只报告”，未登记根项才算散件。
+
 盘点只读且默认有预算：项目根和常见过程目录最多检查 4 层、400 个条目，
 结果会标出 `truncated`，只作为定位线索，不对深层历史做完整审计。
 
@@ -110,12 +114,20 @@ python $cli archive-batch --root $root `
 ```text
 OH-WorkSpace\
 ├── projects\
+│   └── <name>\
+│       ├── work\
+│       └── outputs\
 ├── storage\
 │   ├── docs\
 │   ├── backups\
-│   └── tools\
-├── inbox\
+│   ├── tools\
+│   └── archive\
+├── toast\
 ├── _temp\
+│   ├── work\
+│   │   ├── Daily\
+│   │   └── README.md
+│   ├── inbox\
 │   ├── screenshots\
 │   ├── data\
 │   ├── scratch\
@@ -128,15 +140,19 @@ OH-WorkSpace\
 │   ├── codex-rules.json
 │   ├── rules.json
 │   └── COLLABORATION.md
-└── YYYY-MM-DD\
-    └── <Codex 生成的任务目录>
+└── YYYY-MM-DD\          # 宿主收件口
+    └── <当天归位后软删>
 ```
 
-默认根可以自定义。切换根时先创建新根骨架，检查冲突与空间，再复制、校验并软删旧内容。
+无项目会话优先写 `_temp/work/Daily/YYYY-MM-DD/<task>/`；短期分支放
+`_temp/repos/`；结束实验进 `storage/archive/`。项目交付物只写
+`projects/<name>/outputs/`，不建立根级 `outputs/`。Codex 自动生成的根级
+`YYYY-MM-DD/` 只是收件口，需要当天归位。默认根可以自定义。切换根时先创建
+新根骨架，检查冲突与空间，再复制、校验并软删旧内容。
 
 ## Codex + Hanako 协作
 
-两套 Agent 共用 `projects/`、`storage/`、`inbox/`、生命周期明确的 `_temp/` 内容和共享根 `AGENTS.md`，但各自保留安装、认证、会话、数据库、私密记忆、skills、automations 和规则文件。
+两套 Agent 共用 `projects/`、`storage/`、生命周期明确的 `_temp/` 内容和共享根 `AGENTS.md`，但各自保留安装、认证、会话、数据库、私密记忆、skills、automations 和规则文件。
 
 发现活跃并发、需要接管租约或交接时，先读取 `.optimize/COLLABORATION.md`：
 

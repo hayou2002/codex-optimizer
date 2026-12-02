@@ -2,7 +2,7 @@
 
 ## 适用范围
 
-Hanako 与 Codex 共享同一个治理根 `OH-WorkSpace`。共享对象包括 `projects/`、`storage/`、`inbox/`、有寿命的 `_temp/` 文件以及根 `AGENTS.md`。两个 Agent 的安装、认证、会话、数据库、私密记忆、skills、automations 和 `.optimize` 规则文件仍分别管理。
+Hanako 与 Codex 共享同一个治理根 `OH-WorkSpace`。共享对象包括 `projects/`、`storage/`、有寿命的 `_temp/` 文件以及根 `AGENTS.md`。两个 Agent 的安装、认证、会话、数据库、私密记忆、skills、automations 和 `.optimize` 规则文件仍分别管理。
 
 同一工作区不等于同一进程，也不等于同一个 Git checkout。一个 Agent 不能假定另一个 Agent 正在运行、会读取自己的 cwd，或会自动看到未落盘的消息。
 
@@ -24,7 +24,7 @@ Hanako 与 Codex 共享同一个治理根 `OH-WorkSpace`。共享对象包括 `p
 2. 把目标解析成共享根内的绝对路径，并确认它与另一个 Agent 的私有状态不在同一个路径。
 3. 仅在已有并发迹象时用 `collaborate status` 查看租约。发现另一 Agent 的活跃租约，或两个 Agent 将同时写入时才 `claim`，写明 Agent、目的和会话 ID。单 Agent 的短任务直接工作。
 4. 启用租约的并发写作在修改前核对 Git 状态或目标元数据；发现租约期间内容变化时停止写入，记录差异。单 Agent 小编辑不需要额外的 hash 前哨。
-5. 工作文件写 `work/`，交付物写 `outputs/`，来源与排除项写 `source.md`。
+5. 项目工作文件写 `projects/<name>/work/`，交付物写 `projects/<name>/outputs/`，来源与排除项写 `source.md`。
 6. 运行验证并写检查点，覆盖改了什么、为什么、结果、恢复路径。
 7. 实际移交时通过 `handoff` 记录交接，再 `release` 租约；单 Agent 完成任务直接释放自己持有的租约，不写虚假交接。
 

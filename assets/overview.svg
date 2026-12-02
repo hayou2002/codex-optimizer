@@ -143,6 +143,6 @@
     <text x="720" y="656" class="small" fill="#94a3b8">共享 projects / storage / inbox · 各自持有私有状态与规则</text>
   </g>
 
-  <text x="54" y="699" font-size="11.5" fill="#7c899b">治理根默认：OH-WorkSpace · 项目主编辑位：projects/&lt;name&gt; · 普通会话：YYYY-MM-DD/&lt;task&gt;</text>
+<text x="54" y="699" font-size="11.5" fill="#7c899b">治理根默认：OH-WorkSpace · 项目主编辑位：projects/&lt;name&gt; · 普通会话：_temp/work/Daily/&lt;date&gt;/&lt;task&gt;</text>
   <text x="1148" y="699" text-anchor="end" font-size="11.5" fill="#7c899b">hayou2002/codex-optimizer</text>
 </svg>

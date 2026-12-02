@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.1 - 2026-12-03
+
+- Retire the root `outputs/`, `apps/`, and `inbox/` zones.
+- Move projectless session work to `_temp/work/Daily/`; keep no root `work/`.
+- Store deliverables under `projects/<name>/outputs/` and inactive material
+  under `storage/archive/`.
+- Treat host-created root date directories as intake-only and require same-day
+  normalization into a project or `_temp/work/Daily/`.
+
+## 0.5.0 - 2026-12-03
+
+- Read `storageLayout.rootReserved` and `rootFiles` from workspace rules so
+  registered root areas such as `work/`, `outputs/`, `apps/`, and `toast/`
+  are not reported as strays.
+- Degrade to a warning when `storageLayout` is invalid instead of breaking the
+  read-only organize scan.
+- Add `work/Daily`, `work/repos`, `work/archive`, `outputs/_archive`, and
+  `apps` to the default skeleton and document the revised storage model.
+
 ## 0.4.1 - 2026-10-26
 
 - Replace the fixed five-item environment check with action-scoped evidence.

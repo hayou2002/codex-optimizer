@@ -20,7 +20,7 @@ Do not treat a default bounded diagnostic as a complete inventory. Use
 
 ## Project boundaries
 
-- The installed copy under `C:\Users\Administrator\.codex\skills\codex-optimizer`
+- The installed copy under `%USERPROFILE%\.codex\skills\codex-optimizer`
   is generated from this directory.
 - The source lives in the shared `OH-WorkSpace/projects` directory used by both
   Codex and Hanako. Claim a lease only when concurrency exists or a handoff

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "root": "C:/Users/Administrator/Desktop/OH-WorkSpace",
+  "root": "",
   "projects": {
     "discovery": "native-project-list",
     "managedRoots": [],
@@ -22,8 +22,11 @@
       "storage/docs",
       "storage/backups",
       "storage/tools",
-      "inbox",
+      "storage/archive",
       "_temp",
+      "_temp/work",
+      "_temp/work/Daily",
+      "_temp/inbox",
       "_temp/screenshots",
       "_temp/data",
       "_temp/scratch",
@@ -75,6 +78,61 @@
     "checkpointsDir": "_temp/checkpoints",
     "plansDir": "_temp/plans",
     "exportsDir": "_temp/exports"
+  },
+  "storageLayout": {
+    "rootReserved": [
+      "projects",
+      "storage",
+      "_temp",
+      "toast",
+      ".optimize"
+    ],
+    "rootFiles": [
+      "AGENTS.md",
+      ".gitignore",
+      "README.md"
+    ],
+    "forbidRootManifests": true,
+    "forbidRootDatedDirectories": true,
+    "work": {
+      "allowedDirectories": [
+        "Daily"
+      ],
+      "dailyPattern": "_temp/work/Daily/YYYY-MM-DD/<task>",
+      "temporaryReposPattern": "_temp/repos/<name>",
+      "archivePattern": "storage/archive/work-YYYY-MM/<name>",
+      "closeAfterDays": 14
+    },
+    "outputs": {
+      "rootEnabled": false,
+      "activeRoot": "projects/<name>/outputs",
+      "archivePattern": "storage/archive/deliverables-YYYY-MM/<name>",
+      "archiveAfterDays": 30
+    },
+    "storage": {
+      "allowedDirectories": [
+        "docs",
+        "backups",
+        "tools",
+        "archive"
+      ]
+    },
+    "temp": {
+      "trashPattern": "_temp/trash/YYYYMMDD-<batch>",
+      "inbox": "_temp/inbox",
+      "requireManifest": true
+    },
+    "dateIntake": {
+      "rootPattern": "YYYY-MM-DD/<task>",
+      "canonicalTargets": [
+        "projects/<name>",
+        "_temp/work/Daily/YYYY-MM-DD/<task>"
+      ],
+      "allowPermanentRoot": false
+    },
+    "readOnlyHostDirectories": [
+      "toast"
+    ]
   },
   "textRewrite": {
     "enabled": true,

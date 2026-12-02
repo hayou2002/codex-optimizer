@@ -5,13 +5,16 @@
 默认治理根是 `~/Desktop/OH-WorkSpace`，可在 `.optimize/codex-rules.json` 中改为其他绝对路径。它同时是 Hanako 与 Codex 的共享工作根。默认根承载：
 
 - `projects/`：长期项目，主编辑位。
+- `_temp/work/Daily/YYYY-MM-DD/<task>/`：无项目会话的当天工作。
+- `_temp/repos/<name>/`：短期 Git 克隆、分支验证或 fork 实验。
+- `storage/archive/`：旧交付、结束实验和退役仓库。
 - `storage/docs/`：跨项目长期文档。
 - `storage/backups/`：需要保留的备份。
 - `storage/tools/`：跨项目工具。
-- `inbox/`：暂时不能安全分类的少量文件。
+- `_temp/inbox/`：暂时不能安全分类的少量文件。
 - `_temp/`：有生命周期的临时物、计划、报告、检查点和回收区。
 - `.optimize/`：Codex optimize 的现场规则。
-- `YYYY-MM-DD/<任务>/`：Codex 为 projectless 会话生成的工作目录。
+- 根级 `YYYY-MM-DD/<任务>/`：宿主收件目录，不继续作为正式存储。
 
 目录结构格本身即使为空也不判为空目录垃圾。
 
@@ -35,10 +38,10 @@ Codex 没有为生成目录命名算法或自动回收提供公开保证，执�
 | 某项目的源文件、工作文件、交付物 | 当前 `projects/<slug>/` |
 | 项目运行产生的中间文件 | 项目的 `work/` |
 | 项目最终交付物 | 项目的 `outputs/` |
-| 跨项目长期文档、工具或备份 | 默认根的 `storage/` |
+| 跨项目长期文档、工具、备份或旧交付 | 默认根的 `storage/` |
 | 有寿命的截图、导出、调查文件、会话中间物 | 默认根的 `_temp/` 对应格 |
-| 无法判断归属的少量内容 | `inbox/` |
-| 普通 projectless 会话产物 | 当前日期任务目录，直到项目化 |
+| 无法判断归属的少量内容 | `_temp/inbox/` |
+| 普通 projectless 会话产物 | `_temp/work/Daily/YYYY-MM-DD/<task>/`，直到项目化 |
 
 不把普通个人资料、认证或运行数据库塞入项目或 `storage`。
 
@@ -67,7 +70,10 @@ projects/<slug>/
 ## 日期目录与项目关系
 
 - 项目建立后，项目是唯一主编辑位。
-- 日期目录是历史快照，不回写。
+- Codex 自动生成的根级日期目录是收件口，不是正式存储。
+- 当天结束前把有效内容转入项目或 `_temp/work/Daily/`，原目录再按恢复事务软删。
+- 日期目录不作为长期快照继续回写。
 - 同一项目的新工作直接写项目，不再写新日期副本。
 - 日期目录只有在来源映射、未迁移内容和恢复副本检查通过后才可以整目录软删。
+- 项目交付物只写 `projects/<name>/outputs/`；不建立根级 `outputs/`。
 

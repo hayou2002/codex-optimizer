@@ -35,6 +35,20 @@
 
 默认目录列表。只补缺失，不删除已有结构。
 
+### storageLayout
+
+根目录准入和主动整理边界。`organize-scan` 读取 `rootReserved` 与
+`rootFiles`，登记过的根项不会被报告为散件。
+
+- `rootReserved`: 允许的根级目录名，如 `projects`、`storage`、`_temp`、`toast`。
+- `rootFiles`: 允许的根级文件名，如 `AGENTS.md`、`.gitignore`、`README.md`。
+- `work`: `_temp/work/Daily` 当前无项目工作，以及关闭天数。
+- `outputs`: 关闭根级 outputs，项目交付写到 `projects/<name>/outputs/`。
+- `storage`: `docs`、`backups`、`tools`、`archive` 四类长期资料。
+- `temp`: `_temp/inbox`、回收批次模式与 manifest 要求。
+- `dateIntake`: 根级 `YYYY-MM-DD/` 的收件口规则和允许的归位目标。
+- `readOnlyHostDirectories`: 默认不整理、不移动的宿主目录。
+
 ### operation
 
 - `planTtlMinutes`: 30

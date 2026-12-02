@@ -188,7 +188,7 @@ class DiagnosticTests(WorkspaceTestCase):
         database = self.root / "projects" / "processing" / "runtime.sqlite"
         database.write_bytes(b"db")
 
-        self.write("inbox/new.txt", "inbox")
+        self.write("_temp/inbox/new.txt", "inbox")
         task = self.root / "2026-10-25" / "sample"
         task.mkdir(parents=True)
         (task / "README.md").write_text("task", encoding="utf-8")
@@ -236,6 +236,51 @@ class DiagnosticTests(WorkspaceTestCase):
         self.assertNotIn(
             str(documented),
             report["groups"]["ready"],
+        )
+
+    def test_organize_scan_uses_storage_layout_root_allowlist(self) -> None:
+        for name in ("work", "outputs", "toast"):
+            (self.root / name).mkdir()
+        self.write("README.md", "# Root\n")
+        self.write(
+            ".optimize/codex-rules.json",
+            json.dumps({
+                "storageLayout": {
+                    "rootReserved": ["work", "outputs", "toast"],
+                    "rootFiles": ["README.md"],
+                }
+            }),
+        )
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        self.assertEqual(report["rootStrays"], [])
+        keep = set(report["groups"]["keepOrReport"])
+        for name in ("work", "outputs", "toast", "README.md"):
+            self.assertIn(
+                str(optimizer.canonical(self.root / name)),
+                keep,
+            )
+        self.assertEqual(
+            report["storageLayout"]["rootReserved"],
+            ["outputs", "toast", "work"],
+        )
+        self.assertEqual(
+            report["storageLayout"]["rootFiles"],
+            ["readme.md"],
+        )
+
+    def test_organize_scan_degrades_on_invalid_storage_layout(self) -> None:
+        self.write(".optimize/codex-rules.json", "{")
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        self.assertEqual(report["status"], "read-only")
+        self.assertTrue(
+            any(
+                "storageLayout ignored" in warning
+                for warning in report["warnings"]
+            )
         )
 
 
@@ -677,6 +722,8 @@ class ProjectAndConfigurationTests(WorkspaceTestCase):
         current = json.loads(rules.read_text(encoding="utf-8"))
         self.assertEqual(current["root"], str(optimizer.canonical(self.root)))
         self.assertIn("operation", current)
+        self.assertIn("storageLayout", current)
+        self.assertIn("_temp/work", current["skeleton"]["directories"])
 
     def test_agents_injection_preserves_other_content(self) -> None:
         agents = self.codex_home / "AGENTS.md"
