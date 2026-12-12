@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.2 - 2026-12-12
+
+- Turn `organize-scan` into a configuration-driven workspace audit with
+  `findings`, `nextActions`, project groups, date-intake, stale work, storage
+  zone and project-entry checks.
+- Recognize `projects/<family>/<member>/` containers and keep member projects
+  independently auditable.
+- Flag project entry gaps and oversized or unrouted `AGENTS.md` files without
+  rewriting historical projects.
+- Use `_temp/inbox` as the default inbox and keep structural root zones valid
+  even when an older `storageLayout` predates them.
+- Deep-merge new default config fields into existing workspaces without
+  overwriting live values.
+- Compress `SKILL.md` into an entry/routing layer and leave detailed rules in
+  `references/`.
+
 ## 0.5.1 - 2026-12-03
 
 - Retire the root `outputs/`, `apps/`, and `inbox/` zones.

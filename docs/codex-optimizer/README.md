@@ -1,27 +1,12 @@
 # Codex Optimizer 项目说明
 
-这里是项目源和发布内容的唯一主编辑位置。
+这里保留历史项目说明；安装、使用、目录模型和 CLI 以仓库根目录的
+[`README.md`](../../README.md) 为唯一入口。
 
-## 当前阶段
-
-- 状态：`v0.1.0` 发布候选。
-- Codex 安装副本从本目录复制生成。
-- 默认治理根：`C:\Users\Administrator\Documents\Codex`。
-- 规则：`.optimize/codex-rules.json`，与 Hanako 的 `rules.json` 隔离。
-
-## 本地入口
-
-- 源码：`C:\Users\Administrator\Documents\Codex\projects\codex-optimizer`
-- 安装：`C:\Users\Administrator\.codex\skills\codex-optimizer`
-- 入口：`SKILL.md`
+- 当前版本：0.5.2
+- 发布仓库：https://github.com/hayou2002/codex-optimizer
+- 技能入口：`SKILL.md`
 - 执行器：`scripts/codex_optimizer.py`
-- 测试：`tests/`
-- 发布包：`dist/codex-optimizer.skill.zip`
+- 验证：`python -m unittest discover -s tests -v`
 
-## 验证
-
-```powershell
-python -m unittest discover -s tests -v
-$env:PYTHONUTF8 = "1"
-python "$env:USERPROFILE\.codex\skills\.system\skill-creator\scripts\quick_validate.py" .
-```
+本文件不再重复安装步骤和命令表，避免与根 README 漂移。

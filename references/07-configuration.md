@@ -67,6 +67,32 @@
 - `hashBeforeMove`: false；普通同盘移动依赖原子重命名，跨盘后删源另行计算 SHA256
 - `requireRegenerableEvidence`: true
 
+### projects.groups 与 projects.entry
+
+- `projects.groups`: 项目族容器名列表，例如 `["dsh", "hana"]`。容器本身不作为
+  普通项目检查入口；成员项目分别扫描。
+- `projects.entry.agentsMaxLines`: 项目 `AGENTS.md` 的行数上限，默认 100。
+- `projects.entry.requireReadme`: 是否把缺少项目 `README.md` 报告为问题，默认 true。
+- `projects.entry` 不控制自动写入；扫描只给 finding 和建议去向。
+
+### storageLayout 的整理字段
+
+- `rootReserved` / `rootFiles`: 根级保留目录和文件；脚本总会额外保护
+  `projects/`、`storage/`、`_temp/`、`.optimize/` 等结构位。
+- `forbidRootManifests`: 根级出现 `package.json`、`pyproject.toml` 等时报告。
+- `forbidRootDatedDirectories`: 根级 `YYYY-MM-DD/` 作为收件口，不是正式存储。
+- `work.dailyPattern` / `closeAfterDays`: 无项目会话路径与归档窗口。
+- `work.temporaryReposPattern`: 短期 Git 下载和实验目录。
+- `outputs.activeRoot` / `archiveAfterDays`: 项目交付物位置和归档窗口。
+- `storage.allowedDirectories`: `storage/` 顶层允许目录。
+- `temp.inbox`: 暂未分类文件的 inbox 路径，默认 `_temp/inbox`。
+- `dateIntake.canonicalTargets`: 根级日期目录建议归位目标。
+- `readOnlyHostDirectories`: 宿主运行资源，只报告不改动。
+
+`organize-scan` 的 `findings` 会把上述规则转成问题；`nextActions` 只给建议，
+不会自动移动文件。风险等级和字段含义见脚本输出与
+[结构与会话](01-structure-and-sessions.md)。
+
 ### projectPromotion
 
 - 权重与阈值

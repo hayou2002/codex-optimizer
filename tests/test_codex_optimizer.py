@@ -270,6 +270,135 @@ class DiagnosticTests(WorkspaceTestCase):
             ["readme.md"],
         )
 
+    def test_organize_scan_reports_date_intake_stale_work_and_actions(self) -> None:
+        self.write("_temp/inbox/loose.md", "inbox")
+        self.write("2026-12-12/task/note.md", "intake")
+        self.write("loose.log", "stray")
+        stale = self.root / "_temp" / "work" / "Daily" / "2026-01-01" / "old-task"
+        stale.mkdir(parents=True)
+        old = time.time() - 40 * 86400
+        os.utime(stale, (old, old))
+        self.write(
+            ".optimize/codex-rules.json",
+            json.dumps({
+                "storageLayout": {
+                    "rootReserved": ["projects", "storage", "_temp", ".optimize"],
+                    "rootFiles": ["AGENTS.md"],
+                    "work": {"closeAfterDays": 14},
+                    "temp": {"inbox": "_temp/inbox"},
+                }
+            }),
+        )
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        self.assertEqual(
+            [item["relativePath"] for item in report["inbox"]],
+            ["_temp/inbox/loose.md"],
+        )
+        self.assertEqual(
+            [item["relativePath"] for item in report["dateIntake"]],
+            ["2026-12-12"],
+        )
+        self.assertTrue(any(
+            item["code"] == "root-date-intake" for item in report["findings"]
+        ))
+        self.assertTrue(any(
+            item["code"] == "stale-daily-work" for item in report["findings"]
+        ))
+        self.assertTrue(report["nextActions"])
+        self.assertTrue(any("loose.log" in item for item in report["nextActions"]))
+
+    def test_organize_scan_detects_project_groups_and_agents_size(self) -> None:
+        self.write(
+            ".optimize/codex-rules.json",
+            json.dumps({
+                "projects": {
+                    "groups": ["hana"],
+                    "entry": {"agentsMaxLines": 5},
+                },
+                "storageLayout": {
+                    "rootReserved": ["projects", "storage", "_temp", ".optimize"],
+                    "rootFiles": ["AGENTS.md"],
+                },
+            }),
+        )
+        for slug in ("plugin-a", "plugin-b"):
+            project = self.root / "projects" / "hana" / slug
+            project.mkdir(parents=True)
+            (project / "package.json").write_text("{}", encoding="utf-8")
+            (project / "README.md").write_text("# Plugin\n", encoding="utf-8")
+        agents = self.root / "projects" / "hana" / "plugin-a" / "AGENTS.md"
+        agents.write_text("\n".join(f"line {i}" for i in range(10)), encoding="utf-8")
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        self.assertEqual(len(report["projectGroups"]), 1)
+        self.assertEqual(report["projectGroups"][0]["name"], "hana")
+        self.assertEqual(report["projectGroups"][0]["memberCount"], 2)
+        record = next(
+            item for item in report["projects"] if item["name"] == "plugin-a"
+        )
+        self.assertEqual(record["group"], "hana")
+        self.assertTrue(any(
+            item["code"] == "agents-md-too-large" for item in report["findings"]
+        ))
+
+    def test_root_manifest_is_classified_once(self) -> None:
+        manifest = self.write("package.json", "{}")
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        manifest_findings = [
+            item for item in report["findings"]
+            if item["path"] == str(optimizer.canonical(manifest))
+        ]
+        self.assertEqual(
+            [item["code"] for item in manifest_findings],
+            ["root-manifest"],
+        )
+        self.assertEqual(manifest_findings[0]["severity"], "high")
+        self.assertEqual(
+            manifest_findings[0]["suggestedTarget"],
+            "projects/package-json",
+        )
+
+    def test_organize_scan_flags_reserved_project_and_storage_zone(self) -> None:
+        (self.root / "projects" / "work" / "verification").mkdir(parents=True)
+        (self.root / "storage" / "loose").mkdir(parents=True)
+        self.write(
+            ".optimize/codex-rules.json",
+            json.dumps({
+                "storageLayout": {
+                    "rootReserved": ["projects", "storage", "_temp", ".optimize"],
+                    "rootFiles": ["AGENTS.md"],
+                    "storage": {"allowedDirectories": ["docs"]},
+                },
+            }),
+        )
+
+        report = optimizer.organize_scan(self.root, limit=20)
+
+        codes = {item["code"] for item in report["findings"]}
+        self.assertIn("reserved-project-name", codes)
+        self.assertIn("storage-unexpected-directory", codes)
+
+    def test_initialize_merges_nested_new_fields(self) -> None:
+        rules = self.root / ".optimize" / "codex-rules.json"
+        rules.parent.mkdir()
+        rules.write_text(
+            json.dumps({"projects": {"discovery": "native-project-list"}}),
+            encoding="utf-8",
+        )
+
+        optimizer.initialize_workspace(self.root, self.codex_home)
+
+        current = json.loads(rules.read_text(encoding="utf-8"))
+        self.assertEqual(current["projects"]["discovery"], "native-project-list")
+        self.assertIn("groups", current["projects"])
+        self.assertIn("entry", current["projects"])
+        self.assertEqual(current["projects"]["entry"]["agentsMaxLines"], 100)
+
     def test_organize_scan_degrades_on_invalid_storage_layout(self) -> None:
         self.write(".optimize/codex-rules.json", "{")
 

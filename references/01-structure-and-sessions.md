@@ -45,6 +45,26 @@ Codex 没有为生成目录命名算法或自动回收提供公开保证，执�
 
 不把普通个人资料、认证或运行数据库塞入项目或 `storage`。
 
+## 项目族目录
+
+插件或同族项目可以放在 `projects/<family>/<member>/`。族目录本身是容器，不是
+项目：它不需要 `README.md`、`source.md` 或 `AGENTS.md`，也不参与项目评分。
+`projects.groups` 可以显式登记族名（例如 `dsh`、`hana`）；未登记时，扫描器只在
+“目录本身没有项目标记、每个直接子目录都像项目”时才推断为族容器。成员项目仍是
+独立项目，分别检查入口、过程数据和 Git 状态。
+
+## 项目入口体检
+
+`organize-scan` 对每个成员项目检查：
+
+- `README.md`：项目目标、当前状态和入口；缺失时给 `missing-project-readme`。
+- `source.md`：来源、采用方式和迁移状态；由 `quick-project` 自动补。
+- `AGENTS.md`：只作为短入口，建议接近 100 行，包含任务路由、常用命令、红线和
+  高风险目录；超出 `projects.entry.agentsMaxLines` 时给
+  `agents-md-too-large`，缺少路由时给 `agents-md-no-task-route`。
+
+入口检查只报告，不会为了让所有历史项目“整齐”而批量写文档。
+
 ## 已添加项目
 
 已添加项目来自 Codex 原生项目列表。运行时动态读取，不通过扫描磁盘猜测。项目工作根可以是默认根之外的位置，并共享默认根的规则、计划、回收区和检查点。`OH-WorkSpace/projects/` 是 Hanako 与 Codex 的共享项目位；每个 Agent 仍保留自己的 checkout 和私有状态。

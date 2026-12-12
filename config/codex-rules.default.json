@@ -12,7 +12,15 @@
       "protocol": ".optimize/COLLABORATION.md",
       "coordinationDir": "_temp/collaboration",
       "leaseMinutes": 30,
-      "sharedAgents": ["codex", "hanako"]
+      "sharedAgents": [
+        "codex",
+        "hanako"
+      ]
+    },
+    "groups": [],
+    "entry": {
+      "agentsMaxLines": 100,
+      "requireReadme": true
     }
   },
   "skeleton": {
@@ -137,14 +145,30 @@
   "textRewrite": {
     "enabled": true,
     "extensions": [
-      "md", "txt", "json", "jsonl", "toml", "yaml", "yml",
-      "py", "ps1", "js", "ts", "tsx", "jsx", "css", "html",
+      "md",
+      "txt",
+      "json",
+      "jsonl",
+      "toml",
+      "yaml",
+      "yml",
+      "py",
+      "ps1",
+      "js",
+      "ts",
+      "tsx",
+      "jsx",
+      "css",
+      "html",
       "gitignore"
     ],
     "protectedNames": [
-      "auth.json", "config.toml", ".env", "*.sqlite", "*.db"
+      "auth.json",
+      "config.toml",
+      ".env",
+      "*.sqlite",
+      "*.db"
     ],
     "maxBytes": 1048576
   }
 }
-

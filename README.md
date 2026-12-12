@@ -11,6 +11,8 @@
 - 普通会话写 `_temp/work/Daily/YYYY-MM-DD/<task>/`；Codex 自动生成的根级日期目录只作收件口。
 - 明确或持续的项目进入 `projects/<name>`，成为唯一主编辑位。
 - 只有实际在用和可交付的文件进入项目；旧日期收件目录归位后软删。
+- 项目族目录（如 `projects/dsh/`、`projects/hana/`）只作为容器识别，成员项目分别体检。
+- 整理扫描会把根级日期、工作积压、入口缺口和 `AGENTS.md` 体量变成可执行的 `findings`。
 - Codex 主目录中可证明可再生的缓存可回收；认证、会话、数据库、插件和技能正文受到保护。
 - 清理和迁移先生成完整计划，再执行可回滚事务，并写检查点。
 
@@ -114,9 +116,11 @@ python $cli archive-batch --root $root `
 ```text
 OH-WorkSpace\
 ├── projects\
-│   └── <name>\
-│       ├── work\
-│       └── outputs\
+│   ├── <name>\
+│   │   ├── work\
+│   │   └── outputs\
+│   └── <family>\
+│       └── <member>\
 ├── storage\
 │   ├── docs\
 │   ├── backups\
@@ -195,6 +199,12 @@ python $cli rollback --help
 ```powershell
 python $cli diagnose --root "$env:USERPROFILE\Desktop\OH-WorkSpace"
 ```
+
+扫描还会读取 `projects.groups` 和 `projects.entry`：项目族容器不当作缺 README
+的普通项目；每个成员项目检查 `README.md`、`AGENTS.md` 行数/任务路由和过程数据。
+结果中的 `findings` 按 high / medium / low 排序，`nextActions` 给出建议去向，
+`dateIntake` 标出当天需要归位的根级日期目录，`staleTemp` 标出超过保留窗口的
+无项目工作。
 
 默认扫描使用文件与目录预算，会把未完整扫描的外部项目和 Codex 主目录标为
 `truncated`；需要完整元数据审计时显式加 `--deep`。只读诊断不会写入报告。

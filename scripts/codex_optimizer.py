@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -119,6 +120,22 @@ ORGANIZE_PROCESS_SCAN_BRANCHES = {
 ORGANIZE_DATABASE_SUFFIXES = {
     ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite-wal", ".sqlite-shm",
 }
+PROJECT_MANIFEST_NAMES = {
+    "package.json", "pyproject.toml", "cargo.toml", "go.mod",
+    "requirements.txt", "pipfile", "composer.json", "pom.xml",
+    "build.gradle", "settings.gradle", "makefile",
+}
+PROJECT_ENTRY_NAMES = {"README.md", "source.md", "AGENTS.md"}
+PROJECT_STRUCTURE_NAMES = {"work", "outputs", ".git"}
+PROJECT_RESERVED_NAMES = {
+    "work", "outputs", "apps", "inbox", "storage", "_temp", "projects",
+}
+DEFAULT_ROOT_RESERVED = {
+    "projects", "storage", "_temp", "toast", ".optimize",
+}
+DEFAULT_ROOT_FILES = {"agents.md", ".gitignore", "readme.md"}
+DEFAULT_STORAGE_DIRECTORIES = {"docs", "backups", "tools", "archive"}
+DATE_DIRECTORY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 class OptimizerError(RuntimeError):
@@ -318,64 +335,261 @@ def load_json(path: Path) -> dict[str, Any]:
     return data
 
 
-def workspace_root_allowlist(
-    root: Path,
-) -> tuple[set[str], set[str], list[str]]:
-    """Return configured root names that should not be reported as strays."""
-    rules_path = root / ".optimize" / "codex-rules.json"
-    if not rules_path.is_file():
-        return set(), set(), []
-    try:
-        rules = load_json(rules_path)
-    except OptimizerError as exc:
-        return set(), set(), [f"storageLayout ignored: {exc}"]
-
-    layout = rules.get("storageLayout")
-    if layout is None:
-        return set(), set(), []
-    if not isinstance(layout, dict):
-        return set(), set(), [
-            "storageLayout ignored: expected a JSON object"
-        ]
-
-    warnings: list[str] = []
-
-    def collect(field: str) -> set[str]:
-        raw_names = layout.get(field, [])
-        if raw_names is None:
-            return set()
-        if not isinstance(raw_names, list):
-            warnings.append(
-                f"storageLayout.{field} ignored: expected a list"
-            )
-            return set()
-        names: set[str] = set()
-        for raw_name in raw_names:
-            if not isinstance(raw_name, str):
+def _layout_names(
+    mapping: dict[str, Any],
+    field: str,
+    default: Iterable[str],
+    warnings: list[str],
+    prefix: str,
+    *,
+    allow_path: bool = False,
+) -> set[str]:
+    """Read a bounded name list while keeping invalid values non-fatal."""
+    if field not in mapping:
+        return {str(item).lower() for item in default}
+    raw_names = mapping.get(field)
+    if raw_names is None:
+        return set()
+    if not isinstance(raw_names, list):
+        warnings.append(f"{prefix}.{field} ignored: expected a list")
+        return {str(item).lower() for item in default}
+    names: set[str] = set()
+    for raw_name in raw_names:
+        if not isinstance(raw_name, str):
+            warnings.append(f"{prefix}.{field} ignored non-string entry")
+            continue
+        name = raw_name.strip().replace(chr(92), "/")
+        if not name:
+            continue
+        if allow_path:
+            candidate = Path(name)
+            if candidate.is_absolute() or ".." in candidate.parts:
                 warnings.append(
-                    f"storageLayout.{field} ignored non-string entry"
+                    f"{prefix}.{field} ignored unsafe path: {raw_name!r}"
                 )
                 continue
-            name = raw_name.strip()
-            if (
-                not name
-                or name in {".", ".."}
-                or "/" in name
-                or "\\" in name
-            ):
+            normalized = candidate.as_posix().strip("/")
+        else:
+            normalized = name
+            if "/" in normalized or normalized in {".", ".."}:
                 warnings.append(
-                    f"storageLayout.{field} ignored invalid root name: "
+                    f"{prefix}.{field} ignored invalid root name: "
                     f"{raw_name!r}"
                 )
                 continue
-            names.add(name.lower())
-        return names
+        names.add(normalized.lower())
+    return names
 
-    return (
-        collect("rootReserved"),
-        collect("rootFiles"),
-        warnings,
+
+def _layout_mapping(
+    mapping: dict[str, Any],
+    field: str,
+    warnings: list[str],
+    prefix: str,
+) -> dict[str, Any]:
+    value = mapping.get(field)
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        warnings.append(f"{prefix}.{field} ignored: expected an object")
+        return {}
+    return value
+
+
+def _layout_bool(
+    mapping: dict[str, Any],
+    field: str,
+    default: bool,
+    warnings: list[str],
+    prefix: str,
+) -> bool:
+    value = mapping.get(field, default)
+    if isinstance(value, bool):
+        return value
+    warnings.append(f"{prefix}.{field} ignored: expected a boolean")
+    return default
+
+
+def _layout_int(
+    mapping: dict[str, Any],
+    field: str,
+    default: int,
+    warnings: list[str],
+    prefix: str,
+    minimum: int = 1,
+) -> int:
+    value = mapping.get(field, default)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= minimum:
+        return value
+    warnings.append(f"{prefix}.{field} ignored: expected an integer >= {minimum}")
+    return default
+
+
+def _layout_text(
+    mapping: dict[str, Any],
+    field: str,
+    default: str,
+    warnings: list[str],
+    prefix: str,
+) -> str:
+    value = mapping.get(field, default)
+    if isinstance(value, str) and value.strip():
+        return value.strip().replace(chr(92), "/")
+    warnings.append(f"{prefix}.{field} ignored: expected a non-empty string")
+    return default
+
+
+def load_workspace_layout(root: Path) -> dict[str, Any]:
+    """Load storage rules without letting one malformed field break the scan."""
+    root = canonical(root)
+    rules_path = root / ".optimize" / "codex-rules.json"
+    warnings: list[str] = []
+    rules: dict[str, Any] = {}
+    if rules_path.is_file():
+        try:
+            rules = load_json(rules_path)
+        except OptimizerError as exc:
+            warnings.append(f"storageLayout ignored: {exc}")
+
+    raw_layout = rules.get("storageLayout")
+    if raw_layout is None:
+        layout: dict[str, Any] = {}
+    elif isinstance(raw_layout, dict):
+        layout = raw_layout
+    else:
+        layout = {}
+        warnings.append("storageLayout ignored: expected a JSON object")
+
+    configured_reserved = _layout_names(
+        layout, "rootReserved", DEFAULT_ROOT_RESERVED, warnings, "storageLayout"
     )
+    configured_files = _layout_names(
+        layout, "rootFiles", DEFAULT_ROOT_FILES, warnings, "storageLayout"
+    )
+    read_only = _layout_names(
+        layout, "readOnlyHostDirectories", set(), warnings, "storageLayout"
+    )
+    root_reserved = set(configured_reserved)
+    root_files = set(configured_files)
+    root_reserved.update({"projects", "storage", "_temp", ".optimize"})
+    root_files.update({"agents.md", ".gitignore", "readme.md"})
+    root_reserved.update(read_only)
+
+    projects_raw = rules.get("projects")
+    projects_rules = projects_raw if isinstance(projects_raw, dict) else {}
+    project_groups = _layout_names(
+        projects_rules, "groups", set(), warnings, "projects"
+    )
+    entry_rules = _layout_mapping(projects_rules, "entry", warnings, "projects")
+
+    work_rules = _layout_mapping(layout, "work", warnings, "storageLayout")
+    output_rules = _layout_mapping(layout, "outputs", warnings, "storageLayout")
+    storage_rules = _layout_mapping(layout, "storage", warnings, "storageLayout")
+    temp_rules = _layout_mapping(layout, "temp", warnings, "storageLayout")
+    date_rules = _layout_mapping(layout, "dateIntake", warnings, "storageLayout")
+
+    return {
+        "rootReserved": root_reserved,
+        "rootReservedConfigured": configured_reserved,
+        "rootFiles": root_files,
+        "rootFilesConfigured": configured_files,
+        "readOnlyHostDirectories": read_only,
+        "forbidRootManifests": _layout_bool(
+            layout, "forbidRootManifests", True, warnings, "storageLayout"
+        ),
+        "forbidRootDatedDirectories": _layout_bool(
+            layout, "forbidRootDatedDirectories", True, warnings, "storageLayout"
+        ),
+        "projectGroups": project_groups,
+        "projectEntry": {
+            "agentsMaxLines": _layout_int(
+                entry_rules, "agentsMaxLines", 100, warnings, "projects.entry"
+            ),
+            "requireReadme": _layout_bool(
+                entry_rules, "requireReadme", True, warnings, "projects.entry"
+            ),
+        },
+        "work": {
+            "allowedDirectories": _layout_names(
+                work_rules, "allowedDirectories", {"Daily"}, warnings, "storageLayout.work"
+            ),
+            "dailyPattern": _layout_text(
+                work_rules, "dailyPattern", "_temp/work/Daily/YYYY-MM-DD/<task>",
+                warnings, "storageLayout.work"
+            ),
+            "temporaryReposPattern": _layout_text(
+                work_rules, "temporaryReposPattern", "_temp/repos/<name>",
+                warnings, "storageLayout.work"
+            ),
+            "archivePattern": _layout_text(
+                work_rules, "archivePattern", "storage/archive/work-YYYY-MM/<name>",
+                warnings, "storageLayout.work"
+            ),
+            "closeAfterDays": _layout_int(
+                work_rules, "closeAfterDays", 14, warnings, "storageLayout.work"
+            ),
+        },
+        "outputs": {
+            "rootEnabled": _layout_bool(
+                output_rules, "rootEnabled", False, warnings, "storageLayout.outputs"
+            ),
+            "activeRoot": _layout_text(
+                output_rules, "activeRoot", "projects/<name>/outputs",
+                warnings, "storageLayout.outputs"
+            ),
+            "archivePattern": _layout_text(
+                output_rules, "archivePattern",
+                "storage/archive/deliverables-YYYY-MM/<name>",
+                warnings, "storageLayout.outputs"
+            ),
+            "archiveAfterDays": _layout_int(
+                output_rules, "archiveAfterDays", 30, warnings, "storageLayout.outputs"
+            ),
+        },
+        "storage": {
+            "allowedDirectories": _layout_names(
+                storage_rules, "allowedDirectories", DEFAULT_STORAGE_DIRECTORIES,
+                warnings, "storageLayout.storage"
+            )
+        },
+        "temp": {
+            "trashPattern": _layout_text(
+                temp_rules, "trashPattern", "_temp/trash/YYYYMMDD-<batch>",
+                warnings, "storageLayout.temp"
+            ),
+            "inbox": _layout_text(
+                temp_rules, "inbox", "_temp/inbox", warnings, "storageLayout.temp"
+            ),
+            "requireManifest": _layout_bool(
+                temp_rules, "requireManifest", True, warnings, "storageLayout.temp"
+            ),
+        },
+        "dateIntake": {
+            "rootPattern": _layout_text(
+                date_rules, "rootPattern", "YYYY-MM-DD/<task>",
+                warnings, "storageLayout.dateIntake"
+            ),
+            "canonicalTargets": sorted(_layout_names(
+                date_rules, "canonicalTargets",
+                {"projects/<name>", "_temp/work/Daily/YYYY-MM-DD/<task>"},
+                warnings, "storageLayout.dateIntake", allow_path=True
+            )),
+            "allowPermanentRoot": _layout_bool(
+                date_rules, "allowPermanentRoot", False,
+                warnings, "storageLayout.dateIntake"
+            ),
+        },
+        "warnings": warnings,
+        "source": str(canonical_lexical(rules_path)),
+    }
+
+
+def workspace_root_allowlist(
+    root: Path,
+) -> tuple[set[str], set[str], list[str]]:
+    """Compatibility wrapper for tests and older callers."""
+    layout = load_workspace_layout(root)
+    return layout["rootReserved"], layout["rootFiles"], layout["warnings"]
 
 
 def write_json(path: Path, value: dict[str, Any], exclusive: bool = False) -> None:
@@ -1088,6 +1302,316 @@ def _project_process_data(
     }
 
 
+def _finding(
+    code: str,
+    severity: str,
+    path: Path,
+    message: str,
+    suggested_action: str,
+    suggested_target: str = "",
+) -> dict[str, Any]:
+    return {
+        "code": code,
+        "severity": severity,
+        "path": str(canonical(path)),
+        "message": message,
+        "suggestedAction": suggested_action,
+        "suggestedTarget": suggested_target,
+    }
+
+
+def _project_markers(path: Path) -> list[str]:
+    markers: list[str] = []
+    if (path / ".git").exists():
+        markers.append(".git")
+    markers.extend(
+        name for name in sorted(PROJECT_MANIFEST_NAMES)
+        if (path / name).is_file()
+    )
+    markers.extend(
+        name for name in sorted(PROJECT_ENTRY_NAMES)
+        if (path / name).is_file()
+    )
+    markers.extend(
+        name for name in sorted(PROJECT_STRUCTURE_NAMES)
+        if (path / name).is_dir()
+    )
+    return markers
+
+
+def _looks_like_project_root(path: Path) -> bool:
+    return bool(_project_markers(path))
+
+
+def _is_project_group(path: Path, configured: set[str]) -> bool:
+    if path.name.lower() in configured:
+        return True
+    if _looks_like_project_root(path):
+        return False
+    children = [
+        child for child in safe_iterdir(path, follow_links=False)
+        if child.is_dir() and not is_reparse(child)
+        and child.name.lower() not in ORGANIZE_SCAN_SKIP_DIRS
+    ]
+    if not children:
+        return False
+    project_children = [child for child in children if _looks_like_project_root(child)]
+    return len(project_children) == len(children)
+
+
+def _agents_file_health(path: Path, max_lines: int) -> dict[str, Any]:
+    try:
+        content = path.read_text(encoding="utf-8")
+        lines = content.splitlines()
+        route_markers = ("路由", "先读", "任务", "route", "read this")
+        boundary_markers = ("红线", "禁改", "边界", "boundary", "do not")
+        return {
+            "lines": len(lines),
+            "bytes": path.stat().st_size,
+            "overLimit": len(lines) > max_lines,
+            "hasTaskRoute": any(
+                marker.lower() in content.lower() for marker in route_markers
+            ),
+            "hasBoundary": any(
+                marker.lower() in content.lower() for marker in boundary_markers
+            ),
+        }
+    except (OSError, UnicodeDecodeError):
+        return {"lines": 0, "bytes": 0, "readable": False}
+
+
+def _project_entry_health(
+    project: Path,
+    scan_info: dict[str, Any],
+    layout: dict[str, Any],
+) -> dict[str, Any]:
+    entry_files = {
+        name: (project / name).is_file()
+        for name in ("README.md", "source.md", "AGENTS.md")
+    }
+    markers = _project_markers(project)
+    agents_path = project / "AGENTS.md"
+    agents_metrics = (
+        _agents_file_health(
+            agents_path, int(layout["projectEntry"]["agentsMaxLines"])
+        )
+        if agents_path.is_file()
+        else None
+    )
+
+    empty = not markers and int(scan_info.get("entriesScanned", 0)) == 0
+    issues: list[dict[str, Any]] = []
+    if empty:
+        issues.append(_finding(
+            "empty-project-placeholder", "low", project,
+            "Project directory is empty.", "remove-empty-placeholder",
+        ))
+    elif layout["projectEntry"]["requireReadme"] and not entry_files["README.md"]:
+        issues.append(_finding(
+            "missing-project-readme", "medium", project,
+            "Project has no README.md entry.", "add-project-readme",
+            str(project / "README.md"),
+        ))
+    if agents_metrics and agents_metrics.get("overLimit"):
+        issues.append(_finding(
+            "agents-md-too-large", "medium", agents_path,
+            f"AGENTS.md is {agents_metrics['lines']} lines; keep the entry near "
+            f"{layout['projectEntry']['agentsMaxLines']} lines.",
+            "move-details-to-docs", str(project / "docs"),
+        ))
+    elif agents_metrics and agents_metrics.get("lines", 0) >= 10 and not agents_metrics.get(
+        "hasTaskRoute", False
+    ):
+        issues.append(_finding(
+            "agents-md-no-task-route", "low", agents_path,
+            "AGENTS.md has no task-routing section.", "add-task-route",
+            str(agents_path),
+        ))
+
+    status = "empty" if empty else (
+        "ready" if entry_files["README.md"] and not any(
+            issue["code"] in {"missing-project-readme", "agents-md-too-large"}
+            for issue in issues
+        ) else "needs-entry"
+    )
+    return {
+        "status": status,
+        "entryFiles": entry_files,
+        "markers": markers,
+        "agents": agents_metrics,
+        "issues": issues,
+    }
+
+
+def _inspect_project(
+    project: Path,
+    layout: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    process_findings, scan_info = _project_process_data(project)
+    health = _project_entry_health(project, scan_info, layout)
+    findings = list(health["issues"])
+    if project.name.lower() in PROJECT_RESERVED_NAMES:
+        findings.append(_finding(
+            "reserved-project-name", "medium", project,
+            f"`{project.name}` is a reserved storage name, not a project slug.",
+            "move-project-out-of-reserved-name", "projects/<semantic-name>",
+        ))
+    for item in process_findings:
+        item["code"] = "project-process-data"
+        item["severity"] = "high"
+        item["message"] = item.get("reason", "Project contains runtime or process data.")
+        item["suggestedAction"] = "move-to-project-trash"
+        item["suggestedTarget"] = str(project / "_temp" / "trash")
+        findings.append(item)
+    git_repository = (project / ".git").exists()
+    record = {
+        "name": project.name,
+        "path": str(canonical(project)),
+        "likelyMaintained": bool(any(health["entryFiles"].values()) or git_repository),
+        "entryFiles": health["entryFiles"],
+        "entryHealth": health,
+        "gitRepository": git_repository,
+        "hasWorkOrOutputs": any(
+            (project / name).exists() for name in ("work", "outputs")
+        ),
+        **scan_info,
+    }
+    return record, findings
+
+
+def _slug_for_path(path: Path) -> str:
+    try:
+        return normalize_project_slug(path.name)
+    except OptimizerError:
+        return "project"
+
+
+def _suggest_root_placement(path: Path, layout: dict[str, Any]) -> dict[str, str]:
+    lowered = path.name.lower()
+    if path.is_dir():
+        if _looks_like_project_root(path):
+            return {
+                "suggestedAction": "adopt-as-project",
+                "suggestedTarget": f"projects/{_slug_for_path(path)}",
+            }
+        if lowered in {"work", "outputs", "apps", "inbox"}:
+            target = (
+                layout["temp"]["inbox"] if lowered == "inbox"
+                else "_temp/work/Daily/YYYY-MM-DD/<task>"
+            )
+            return {"suggestedAction": "move-out-of-root", "suggestedTarget": target}
+        if lowered in ORGANIZE_ROOT_RUNTIME_NAMES or lowered.startswith("."):
+            return {"suggestedAction": "inspect-before-move", "suggestedTarget": ""}
+        return {
+            "suggestedAction": "classify-in-inbox",
+            "suggestedTarget": layout["temp"]["inbox"],
+        }
+    suffix = path.suffix.lower()
+    if suffix in {".zip", ".7z", ".rar", ".tar", ".gz"}:
+        return {"suggestedAction": "archive", "suggestedTarget": "storage/archive"}
+    if suffix in {".exe", ".msi", ".msix", ".appx"}:
+        return {"suggestedAction": "store-tool", "suggestedTarget": "storage/tools"}
+    if suffix in {".py", ".ps1", ".js", ".ts", ".go", ".rs"}:
+        return {"suggestedAction": "attach-to-project", "suggestedTarget": "projects/<name>"}
+    return {
+        "suggestedAction": "classify-in-inbox",
+        "suggestedTarget": layout["temp"]["inbox"],
+    }
+
+
+def _pattern_base(pattern: str, fallback: str) -> str:
+    for marker in ("YYYY", "<"):
+        index = pattern.find(marker)
+        if index >= 0:
+            base = pattern[:index].rstrip("/")
+            return base or fallback
+    return pattern.rstrip("/") or fallback
+
+
+def _dated_age_days(name: str, now: float) -> float | None:
+    try:
+        value = dt.date.fromisoformat(name)
+    except ValueError:
+        return None
+    today = dt.datetime.fromtimestamp(now).date()
+    return float(max(0, (today - value).days))
+
+
+def _scan_temp_layout(
+    root: Path,
+    layout: dict[str, Any],
+    now: float,
+    limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    inbox_path = canonical(root / layout["temp"]["inbox"])
+    inbox = [
+        _organize_entry(child, root, now)
+        for child in sorted(safe_iterdir(inbox_path, follow_links=False),
+                            key=lambda item: item.name.lower())[:limit]
+    ]
+    stale_work: list[dict[str, Any]] = []
+    daily_base = canonical(root / _pattern_base(
+        layout["work"]["dailyPattern"], "_temp/work/Daily"
+    ))
+    if daily_base.is_dir():
+        for date_dir in sorted(
+            (child for child in safe_iterdir(daily_base, follow_links=False)
+             if child.is_dir() and not is_reparse(child)),
+            key=lambda item: item.name,
+        ):
+            for task in sorted(
+                (child for child in safe_iterdir(date_dir, follow_links=False)
+                 if child.is_dir() and not is_reparse(child)),
+                key=lambda item: item.name,
+            ):
+                age = _dated_age_days(date_dir.name, now)
+                if age is None:
+                    age = _age_days(task, now)
+                if age > int(layout["work"]["closeAfterDays"]):
+                    stale_work.append({
+                        "path": str(canonical(task)),
+                        "relativePath": task.relative_to(root).as_posix(),
+                        "ageDays": age,
+                        "suggestedAction": "archive-finished-work",
+                        "suggestedTarget": layout["work"]["archivePattern"],
+                    })
+    repos_base = canonical(root / _pattern_base(
+        layout["work"]["temporaryReposPattern"], "_temp/repos"
+    ))
+    if repos_base.is_dir():
+        for repo in sorted(safe_iterdir(repos_base, follow_links=False),
+                           key=lambda item: item.name.lower()):
+            if not repo.is_dir() or is_reparse(repo):
+                continue
+            age = _age_days(repo, now)
+            if age > int(layout["work"]["closeAfterDays"]):
+                stale_work.append({
+                    "path": str(canonical(repo)),
+                    "relativePath": repo.relative_to(root).as_posix(),
+                    "ageDays": age,
+                    "suggestedAction": "archive-or-remove-after-review",
+                    "suggestedTarget": "storage/archive",
+                })
+    findings: list[dict[str, Any]] = []
+    for item in stale_work:
+        code = "stale-daily-work" if "Daily" in item["relativePath"] else "stale-temp-repo"
+        severity = "medium" if code == "stale-daily-work" else "low"
+        findings.append(_finding(
+            code, severity, Path(item["path"]),
+            "Temporary work is older than the configured close window.",
+            item["suggestedAction"], item["suggestedTarget"],
+        ))
+    if len(inbox) > 20 or (inbox and max(
+        int(item.get("ageDays", 0)) for item in inbox
+    ) > 14):
+        findings.append(_finding(
+            "inbox-backlog", "low", inbox_path,
+            "Inbox has a backlog or old unclassified items.",
+            "classify-or-archive", "storage/archive",
+        ))
+    return inbox, stale_work, findings
+
+
 def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
     """Return one bounded, metadata-only inventory for the 03 workflow."""
     root = canonical(root)
@@ -1098,72 +1622,156 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
     if limit < 1:
         raise OptimizerError("--limit must be at least 1")
 
-    layout_dirs, layout_files, layout_warnings = (
-        workspace_root_allowlist(root)
-    )
-    layout_reserved = layout_dirs | layout_files
+    layout = load_workspace_layout(root)
     now = time.time()
+    findings: list[dict[str, Any]] = []
     root_strays: list[dict[str, Any]] = []
     reserved: list[dict[str, Any]] = []
     runtime_hints: list[dict[str, Any]] = []
+    date_intake: list[dict[str, Any]] = []
     for child in sorted(
         safe_iterdir(root, follow_links=False),
         key=lambda item: item.name.lower(),
     ):
         lowered = child.name.lower()
-        if lowered in ORGANIZE_ROOT_RESERVED_NAMES:
+        if child.is_dir() and DATE_DIRECTORY_RE.fullmatch(child.name):
+            task_entries = [item for item in safe_iterdir(child, follow_links=False)]
+            date_intake.append({
+                **_organize_entry(child, root, now),
+                "taskCount": len(task_entries),
+                "suggestedAction": "normalize-today",
+                "suggestedTargets": layout["dateIntake"]["canonicalTargets"],
+            })
+            if layout["forbidRootDatedDirectories"] and not layout["dateIntake"][
+                "allowPermanentRoot"
+            ]:
+                findings.append(_finding(
+                    "root-date-intake",
+                    "high" if child.name == dt.date.today().isoformat() else "medium",
+                    child,
+                    "Root date directory is a host intake path, not permanent storage.",
+                    "normalize-then-trash",
+                    "_temp/work/Daily/YYYY-MM-DD/<task>",
+                ))
+            continue
+        if lowered in layout["rootReserved"] or lowered in layout["rootFiles"]:
             reserved.append(_organize_entry(child, root, now))
-        elif lowered in layout_reserved:
+        elif lowered in ORGANIZE_ROOT_RESERVED_NAMES:
             reserved.append(_organize_entry(child, root, now))
         elif lowered in ORGANIZE_ROOT_RUNTIME_NAMES:
             runtime_hints.append(_organize_entry(child, root, now))
-        elif lowered not in ORGANIZE_ROOT_KEEP_NAMES:
-            root_strays.append(_organize_entry(child, root, now))
+        else:
+            entry = _organize_entry(child, root, now)
+            entry.update(_suggest_root_placement(child, layout))
+            root_strays.append(entry)
+            if (
+                layout["forbidRootManifests"]
+                and child.is_file()
+                and lowered in PROJECT_MANIFEST_NAMES
+            ):
+                findings.append(_finding(
+                    "root-manifest", "high", child,
+                    "A project manifest belongs inside projects/<name>, not the governance root.",
+                    "adopt-as-project", f"projects/{_slug_for_path(child)}",
+                ))
+            else:
+                findings.append(_finding(
+                    "root-stray", "medium", child,
+                    f"Root item `{child.name}` is outside the workspace storage rules.",
+                    entry["suggestedAction"], entry["suggestedTarget"],
+                ))
 
-    projects: list[dict[str, Any]] = []
-    process_data: list[dict[str, Any]] = []
-    scan_limits: list[dict[str, Any]] = []
-    project_dirs = [
-        item
-        for item in safe_iterdir(root / "projects", follow_links=False)
+    root_agents_path = root / "AGENTS.md"
+    root_agents = (
+        _agents_file_health(root_agents_path, int(layout["projectEntry"]["agentsMaxLines"]))
+        if root_agents_path.is_file() else None
+    )
+    if root_agents and root_agents.get("overLimit"):
+        findings.append(_finding(
+            "root-agents-too-large", "medium", root_agents_path,
+            f"Root AGENTS.md is {root_agents['lines']} lines; keep the always-on "
+            f"entry near {layout['projectEntry']['agentsMaxLines']} lines.",
+            "move-details-to-references", str(root / "docs"),
+        ))
+    elif root_agents and root_agents.get("lines", 0) >= 10 and not root_agents.get(
+        "hasTaskRoute", False
+    ):
+        findings.append(_finding(
+            "root-agents-no-task-route", "low", root_agents_path,
+            "Root AGENTS.md has no task-routing section.",
+            "add-task-route", str(root_agents_path),
+        ))
+
+    projects_root = root / "projects"
+    direct_children = [
+        item for item in safe_iterdir(projects_root, follow_links=False)
         if item.is_dir() and not is_reparse(item)
     ]
-    for project in sorted(
-        project_dirs, key=lambda item: item.name.lower()
-    )[:limit]:
-        process_findings, scan_info = _project_process_data(project)
-        process_data.extend(process_findings)
-        if scan_info["truncated"]:
-            scan_limits.append({"project": project.name, **scan_info})
-        projects.append({
-            "name": project.name,
-            "path": str(canonical(project)),
-            "entryFiles": {
-                "README.md": (project / "README.md").is_file(),
-                "source.md": (project / "source.md").is_file(),
-                "AGENTS.md": (project / "AGENTS.md").is_file(),
-            },
-            "gitRepository": (project / ".git").is_dir(),
-            "hasWorkOrOutputs": any(
-                (project / name).exists() for name in ("work", "outputs")
-            ),
-            "likelyMaintained": any([
-                (project / "README.md").is_file(),
-                (project / "source.md").is_file(),
-                (project / "AGENTS.md").is_file(),
-                (project / ".git").is_dir(),
-                any((project / name).exists() for name in ("work", "outputs")),
-            ]),
-            **scan_info,
+    project_dirs: list[Path] = []
+    family_dirs: list[Path] = []
+    for child in sorted(direct_children, key=lambda item: item.name.lower()):
+        if _is_project_group(child, layout["projectGroups"]):
+            family_dirs.append(child)
+        else:
+            project_dirs.append(child)
+
+    projects: list[dict[str, Any]] = []
+    project_paths: list[Path] = []
+    process_data: list[dict[str, Any]] = []
+    scan_limits: list[dict[str, Any]] = []
+    for project in project_dirs[:limit]:
+        record, project_findings = _inspect_project(project, layout)
+        projects.append(record)
+        project_paths.append(project)
+        findings.extend(project_findings)
+        process_data.extend(item for item in project_findings if item.get("code") == "project-process-data")
+        if record.get("truncated"):
+            scan_limits.append({"project": project.name, "entriesScanned": record.get("entriesScanned", 0)})
+
+    remaining = max(0, limit - len(projects))
+    project_groups: list[dict[str, Any]] = []
+    for group in family_dirs:
+        members = [
+            item for item in safe_iterdir(group, follow_links=False)
+            if item.is_dir() and not is_reparse(item)
+            and item.name.lower() not in ORGANIZE_SCAN_SKIP_DIRS
+        ]
+        for member in sorted(members, key=lambda item: item.name.lower())[:remaining]:
+            record, project_findings = _inspect_project(member, layout)
+            record["group"] = group.name
+            projects.append(record)
+            project_paths.append(member)
+            findings.extend(project_findings)
+            process_data.extend(item for item in project_findings if item.get("code") == "project-process-data")
+            remaining = max(0, remaining - 1)
+            if record.get("truncated"):
+                scan_limits.append({"project": f"{group.name}/{member.name}", "entriesScanned": record.get("entriesScanned", 0)})
+        project_groups.append({
+            "name": group.name,
+            "path": str(canonical(group)),
+            "memberCount": len(members),
+            "members": [item.name for item in members],
+            "status": "group",
         })
 
-    inbox = [
-        _organize_entry(child, root, now)
-        for child in sorted(
-            safe_iterdir(root / "inbox", follow_links=False),
-            key=lambda item: item.name.lower(),
-        )[:limit]
-    ]
+    inbox, stale_work, temp_findings = _scan_temp_layout(root, layout, now, limit)
+    findings.extend(temp_findings)
+
+    storage_unexpected: list[dict[str, Any]] = []
+    storage_root = root / "storage"
+    allowed_storage = layout["storage"]["allowedDirectories"]
+    for child in sorted(safe_iterdir(storage_root, follow_links=False), key=lambda item: item.name.lower()):
+        if child.is_dir() and child.name.lower() not in allowed_storage and not child.name.startswith("."):
+            entry = _organize_entry(child, root, now)
+            entry["suggestedAction"] = "classify-or-archive"
+            entry["suggestedTarget"] = "storage/archive"
+            storage_unexpected.append(entry)
+            findings.append(_finding(
+                "storage-unexpected-directory", "medium", child,
+                "storage/ contains a directory outside the configured storage zones.",
+                "classify-or-archive", "storage/archive",
+            ))
+
     dated_tasks = dated_task_dirs(root)
     dated_records = [
         {
@@ -1174,17 +1782,37 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
         for task in sorted(dated_tasks)[:limit]
     ]
 
-    warnings: list[str] = list(layout_warnings)
-    if len(project_dirs) > limit:
-        warnings.append(f"project list limited to {limit} of {len(project_dirs)}")
+    findings = sorted(
+        findings,
+        key=lambda item: (
+            {"high": 0, "medium": 1, "low": 2, "info": 3}.get(item.get("severity", "info"), 4),
+            item.get("code", ""),
+            item.get("path", ""),
+        ),
+    )
+    warnings: list[str] = list(layout["warnings"])
+    if len(project_paths) > limit:
+        warnings.append(f"project list limited to {limit} of {len(project_paths)}")
     if len(dated_tasks) > limit:
-        warnings.append(
-            f"dated task list limited to {limit} of {len(dated_tasks)}"
-        )
+        warnings.append(f"dated task list limited to {limit} of {len(dated_tasks)}")
     if scan_limits:
-        warnings.append(
-            f"{len(scan_limits)} project process-data scan(s) reached the entry limit"
-        )
+        warnings.append(f"{len(scan_limits)} project process-data scan(s) reached the entry limit")
+
+    next_actions: list[str] = []
+    for issue in findings:
+        if issue["severity"] == "info":
+            continue
+        try:
+            relative = Path(issue["path"]).relative_to(root).as_posix()
+        except (KeyError, ValueError):
+            relative = issue.get("path", "")
+        text = f"{issue['severity']}: {relative}: {issue['message']}"
+        if issue.get("suggestedTarget"):
+            text += f" -> {issue['suggestedTarget']}"
+        if text not in next_actions:
+            next_actions.append(text)
+        if len(next_actions) >= 12:
+            break
 
     return {
         "status": "read-only",
@@ -1193,20 +1821,26 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
         "reserved": reserved,
         "runtimeHints": runtime_hints,
         "projects": projects,
+        "projectGroups": project_groups,
         "processData": process_data,
         "inbox": inbox,
         "datedTasks": dated_records,
+        "dateIntake": date_intake,
+        "rootAgents": root_agents,
+        "staleTemp": stale_work,
+        "storageUnexpected": storage_unexpected,
+        "findings": findings,
+        "nextActions": next_actions,
         "groups": {
             "ready": [item["path"] for item in root_strays],
             "isolate": [item["path"] for item in process_data],
-            "keepOrReport": [
-                item["path"] for item in reserved + runtime_hints
-            ],
+            "keepOrReport": [item["path"] for item in reserved + runtime_hints],
         },
         "storageLayout": {
-            "rootReserved": sorted(layout_dirs),
-            "rootFiles": sorted(layout_files),
-            "warnings": layout_warnings,
+            "rootReserved": sorted(layout["rootReservedConfigured"]),
+            "rootFiles": sorted(layout["rootFilesConfigured"]),
+            "projectGroups": sorted(layout["projectGroups"]),
+            "warnings": layout["warnings"],
         },
         "summary": {
             "rootStrays": len(root_strays),
@@ -1214,9 +1848,17 @@ def organize_scan(root: Path, *, limit: int = 200) -> dict[str, Any]:
             "runtimeHints": len(runtime_hints),
             "projects": len(project_dirs),
             "projectsReported": len(projects),
+            "projectGroups": len(project_groups),
             "processData": len(process_data),
             "inboxItems": len(inbox),
             "datedTasks": len(dated_tasks),
+            "dateIntake": len(date_intake),
+            "staleTemp": len(stale_work),
+            "storageUnexpected": len(storage_unexpected),
+            "findings": len(findings),
+            "highFindings": sum(item["severity"] == "high" for item in findings),
+            "mediumFindings": sum(item["severity"] == "medium" for item in findings),
+            "lowFindings": sum(item["severity"] == "low" for item in findings),
         },
         "warnings": warnings,
     }
@@ -2179,6 +2821,23 @@ def ensure_project_scaffold(
     return created
 
 
+def _merge_missing(
+    target: dict[str, Any],
+    template: dict[str, Any],
+    prefix: str = "",
+) -> list[str]:
+    """Merge new template fields into a live config without overwriting values."""
+    merged: list[str] = []
+    for key, value in template.items():
+        name = f"{prefix}.{key}" if prefix else key
+        if key not in target:
+            target[key] = copy.deepcopy(value)
+            merged.append(name)
+        elif isinstance(value, dict) and isinstance(target.get(key), dict):
+            merged.extend(_merge_missing(target[key], value, name))
+    return merged
+
+
 def initialize_workspace(root: Path, codex_home: Path) -> dict[str, Any]:
     root = canonical(root)
     codex_home = canonical(codex_home)
@@ -2213,15 +2872,11 @@ def initialize_workspace(root: Path, codex_home: Path) -> dict[str, Any]:
             created.append(candidate.relative_to(root).as_posix())
 
     rules_path = root / ".optimize" / "codex-rules.json"
-    merged: list[str] = []
     if rules_path.exists():
         current = load_json(rules_path)
     else:
         current = {}
-    for key, value in template.items():
-        if key not in current:
-            current[key] = value
-            merged.append(key)
+    merged = _merge_missing(current, template)
     current["root"] = str(canonical_lexical(root))
     write_json(rules_path, current)
     collaboration_protocol_path = ensure_collaboration_protocol(root)
@@ -2231,7 +2886,8 @@ def initialize_workspace(root: Path, codex_home: Path) -> dict[str, Any]:
         "createdDirectories": created,
         "rules": str(rules_path),
         "collaborationProtocol": str(collaboration_protocol_path),
-        "mergedTopLevelFields": merged,
+        "mergedTopLevelFields": [item for item in merged if "." not in item],
+        "mergedFields": merged,
     }
 
 
@@ -2241,10 +2897,14 @@ def agents_block(root: Path) -> str:
         "## Codex Optimizer",
         "",
         f"- Default governance root: `{canonical(root)}`.",
-        "- Treat `projects/<name>` as the primary edit location for long-lived work;",
-        "  use `_temp/work/Daily/YYYY-MM-DD/<task>/` for ordinary projectless sessions.",
+        "- Long-lived work lives in `projects/<name>`; ordinary projectless sessions",
+        "  use `_temp/work/Daily/YYYY-MM-DD/<task>/`.",
+        "- Root `YYYY-MM-DD/` is host intake only. Do not create root `work/`,",
+        "  `outputs/`, `apps/`, or `inbox/`; normalize intake the same day.",
         "- Keep project working files under `projects/<name>/work/` and deliverables",
-        "  under `projects/<name>/outputs/`; do not create root `work/` or `outputs/`.",
+        "  under `projects/<name>/outputs/`.",
+        "- Keep `README.md` and `source.md` as project entry and provenance; use a",
+        "  short `AGENTS.md` (near 100 lines) for task routing, commands, and boundaries.",
         "- Use `quick-project` for explicit local or Git projects. Keep the full",
         "  transaction for cleanup and strong checks for destructive changes;",
         "  use size and mtime for ordinary copies.",
@@ -2298,13 +2958,6 @@ def inject_agents(codex_home: Path, root: Path) -> dict[str, Any]:
 def preview_shared_agents(root: Path) -> str:
     path = canonical(root) / "AGENTS.md"
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    existing = re.sub(
-        r"<!-- codex-optimizer-shared:begin -->.*?"
-        r"<!-- codex-optimizer-shared:end -->",
-        "",
-        existing,
-        flags=re.DOTALL,
-    ).strip()
     block = "\n".join([
         "<!-- codex-optimizer-shared:begin -->",
         "## Codex + Hanako Shared Workspace",
@@ -2313,6 +2966,8 @@ def preview_shared_agents(root: Path) -> str:
         "- Shared projects are the primary edit location under `projects/<name>/`;",
         "  keep work in `projects/<name>/work/` and deliverables in",
         "  `projects/<name>/outputs/`.",
+        "- Ordinary projectless work uses `_temp/work/Daily/YYYY-MM-DD/<task>/`;",
+        "  root `YYYY-MM-DD/` is intake only.",
         "- Claim a lease only when an active lease exists, work is concurrent, or",
         "  a handoff occurs; ordinary single-Agent edits need no claim.",
         "- Read `.optimize/COLLABORATION.md`; each Agent keeps its own checkout,",
